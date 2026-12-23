@@ -1,0 +1,44 @@
+# Ambiente virtual
+.venv/
+venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Variáveis de ambiente
+.env
+
+# Dados gerados (mantém .gitkeep)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# Artefatos de modelos
+models/*
+!models/.gitkeep
+*.joblib
+*.pkl
+*.model
+
+# Bancos SQLite
+*.db
+*.sqlite
+*.sqlite3
+
+# MLflow
+mlruns/
+mlartifacts/
+mlflow.db
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Outros locais
+.DS_Store
+*.log
