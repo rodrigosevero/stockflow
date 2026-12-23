@@ -13,6 +13,16 @@ disponibilizar o modelo em produção utilizando práticas de MLOps.
 - F2 — engenharia de atributos (`src/features.py`), divisão temporal
   centralizada (`src/split.py`) e análise exploratória (`src/eda.py`),
   restrita ao período de treinamento.
+- F3A — comparação de modelos (`src/train.py`, `src/evaluate.py`) usando
+  apenas treino e validação: Naive, ARIMA(1,1,0), ARIMA(0,1,1),
+  ARIMA(1,1,1) walk-forward de 1 passo e XGBoost Regressor sobre
+  `target - Close`. Métricas em `reports/validation_metrics.csv`,
+  previsões em `reports/validation_predictions.csv` e gráficos em
+  `reports/figures/`.
+
+```bash
+python -m src.train   # treina, avalia e gera relatórios/gráficos da F3A
+```
 
 ## Dados e atributos (F2)
 
