@@ -31,6 +31,10 @@ models/*
 *.sqlite
 *.sqlite3
 
+# Relatórios gerados
+reports/figures/*.png
+!reports/figures/.gitkeep
+
 # MLflow
 mlruns/
 mlartifacts/

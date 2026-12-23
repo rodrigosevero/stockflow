@@ -5,12 +5,33 @@ Projeto acadêmico de Machine Learning Engineering (FIAP — Pós-graduação, F
 **Objetivo:** prever o preço de fechamento da PETR4 no próximo pregão e
 disponibilizar o modelo em produção utilizando práticas de MLOps.
 
-## Escopo atual (Fase F1)
+## Escopo atual (F1 e F2)
 
-- Estrutura de projeto e ambiente virtual.
-- Configuração central (`src/config.py`).
-- Coleta do histórico diário de preços via `yfinance` (`src/collect.py`),
-  gerando `data/raw/PETR4.SA.csv`.
+- F1 — estrutura, ambiente virtual, configuração central (`src/config.py`) e
+  coleta do histórico diário via `yfinance` (`src/collect.py`), gerando
+  `data/raw/PETR4.SA.csv`.
+- F2 — engenharia de atributos (`src/features.py`), divisão temporal
+  centralizada (`src/split.py`) e análise exploratória (`src/eda.py`),
+  restrita ao período de treinamento.
+
+## Dados e atributos (F2)
+
+- Features numéricas: `Close`, `Volume`, `lag_1`, `lag_2`, `lag_3`, `lag_5`,
+  `sma_5`, `sma_10`, `sma_20`, `return_1d`, `volatility_5`, `volatility_20`,
+  `daily_range` (sem `Adj Close`, sem normalização e sem imputação).
+- Alvo: `target = Close.shift(-1)` com `target_date` do próximo pregão.
+- Divisão cronológica sem shuffle (~70/15/15) com descarte de fronteira para
+  evitar vazamento: `target_date` de cada conjunto é sempre anterior à
+  primeira `Date` do conjunto seguinte.
+- Saídas em `data/processed/`: `dataset.csv`, `train.csv`, `validation.csv`,
+  `test.csv` e `latest_features.csv` (última linha válida para inferência,
+  sem target).
+- Gráficos exploratórios em `reports/figures/`.
+
+```bash
+python -m src.features   # gera atributos e divisão temporal
+python -m src.eda        # estatísticas do treino + gráficos em reports/figures/
+```
 
 ## Requisitos
 
