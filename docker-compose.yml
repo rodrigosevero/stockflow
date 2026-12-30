@@ -1,0 +1,70 @@
+services:
+  stockflow-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: stockflow:local
+    command:
+      - python
+      - -m
+      - uvicorn
+      - api.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+    environment:
+      STOCKFLOW_DB_PATH: /app/storage/stockflow.db
+    ports:
+      - "127.0.0.1:${STOCKFLOW_API_PORT:-8000}:8000"
+    volumes:
+      - stockflow-storage:/app/storage
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  stockflow-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: stockflow:local
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - dashboard/app.py
+      - --server.address
+      - 0.0.0.0
+      - --server.port
+      - "8501"
+      - --server.headless
+      - "true"
+    environment:
+      STOCKFLOW_API_URL: http://stockflow-api:8000
+      STOCKFLOW_API_DOCS_URL: ${STOCKFLOW_API_DOCS_URL:-http://localhost:8000/docs}
+    ports:
+      - "127.0.0.1:${STOCKFLOW_DASHBOARD_PORT:-8501}:8501"
+    depends_on:
+      stockflow-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  stockflow-storage:

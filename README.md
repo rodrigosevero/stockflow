@@ -153,6 +153,46 @@ python -m streamlit run dashboard/app.py                      # Dashboard (8501)
   fechamentos, filtros `start`/`end`) e `GET /api/v1/updates` (últimas
   execuções do `daily_update`).
 
+## F6A — Docker e distribuição
+
+Imagem única (`stockflow:local`) para API e dashboard, com
+`requirements-runtime.txt` (sem MLflow, XGBoost e ferramentas de treino) e
+artefatos versionados em `models/` e `reports/`.
+
+```bash
+# build e inicialização
+docker compose up -d --build
+
+# portas alternativas locais (opcional)
+STOCKFLOW_API_PORT=18000 STOCKFLOW_DASHBOARD_PORT=18501 docker compose up -d --build
+
+# status e logs
+docker compose ps
+docker compose logs -f stockflow-api
+docker compose logs -f stockflow-dashboard
+
+# atualização diária manual (usa o mesmo banco da API)
+docker compose exec stockflow-api python -m src.daily_update
+
+# parada (mantém o volume)
+docker compose down
+```
+
+- Portas padrão (publicadas apenas em `127.0.0.1`): API `8000`, dashboard
+  `8501`.
+- Persistência: volume `stockflow-storage` montado em `/app/storage` apenas na
+  API; banco em `/app/storage/stockflow.db` (via `STOCKFLOW_DB_PATH`). O banco
+  nasce vazio e as tabelas são criadas de forma idempotente.
+- O dashboard acessa a API por `http://stockflow-api:8000` na rede interna
+  (`STOCKFLOW_API_URL`) e não monta o volume do SQLite.
+- O histórico de treinamento é reconstruído sem o CSV bruto: datas pelos
+  pregões do calendário B3 e fechamentos preservados no artefato de produção
+  (`src/market_series.py`), validando a contagem.
+- Diagnóstico:
+  `docker compose exec stockflow-api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health').read())"`.
+- O serviço é saudável sem dados de mercado atualizados; `data_status=stale`
+  apenas bloqueia novas previsões operacionais até rodar o `daily_update`.
+
 ## Dados e atributos (F2)
 
 - Features numéricas: `Close`, `Volume`, `lag_1`, `lag_2`, `lag_3`, `lag_5`,
@@ -239,3 +279,54 @@ stockflow/
   requirements.txt
   .env.example
 ```
+
+## Implantação no EasyPanel
+
+Dois serviços usando a mesma imagem do repositório (`Dockerfile`) e o mesmo
+volume persistente apenas na API.
+
+**Serviço API**
+- Comando: `python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --workers 1`
+- Porta do container: `8000` (exponha o domínio/HTTPS do painel para ela).
+- Variáveis: `STOCKFLOW_DB_PATH=/app/storage/stockflow.db`
+- Volume persistente montado em `/app/storage`.
+- Healthcheck HTTP: `GET /health` (porta 8000). O serviço é saudável mesmo
+  com `data_status=stale` (dados de mercado desatualizados apenas bloqueiam
+  novas previsões operacionais).
+
+**Serviço Dashboard**
+- Comando: `python -m streamlit run dashboard/app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true`
+- Porta do container: `8501`.
+- Variáveis: `STOCKFLOW_API_URL=http://<hostname-interno-da-api>:8000` e
+  `STOCKFLOW_API_DOCS_URL=https://<seu-dominio-da-api>/docs`.
+- Não monta volume do SQLite; fala com a API pela rede interna dos containers
+  (nunca use `localhost` para a API entre serviços diferentes).
+- Healthcheck HTTP: `GET /_stcore/health` (porta 8501).
+
+**Operação**
+- Atualização diária manual (agendável por cron externo, sem scheduler interno):
+  `docker compose exec stockflow-api python -m src.daily_update`
+  (em produção, execute no serviço API via console/exec do painel).
+- Logs e diagnóstico: `docker compose logs -f stockflow-api`,
+  `docker compose ps`, `GET /health`, `GET /api/v1/metrics`.
+- Sem `python-dotenv`: todas as variáveis são lidas do ambiente do container
+  (o arquivo `.env` local é opcional e não é versionado).
+
+**Backup e restauração do SQLite**
+Execute o backup com a API em execução (usa a API de backup do SQLite, sem
+interromper o serviço): `python -m src.backup_db`. O arquivo é gravado em
+`backups/stockflow_YYYYMMDD_HHMMSS.db` (diretório ignorado pelo Git/Docker).
+
+Restauração segura (gera perda das escritas feitas após o snapshot):
+1. Pare o serviço API no painel/Compose.
+2. Copie o arquivo de backup para o volume de dados, preservando o banco
+   atual como cópia de segurança:
+   `docker compose run --rm --no-deps --user 10001:10001 -v "$PWD/backups:/backup" stockflow-api python -c "import shutil, os; os.replace('/app/storage/stockflow.db','/app/storage/stockflow.db.old') if os.path.exists('/app/storage/stockflow.db') else None; shutil.copy('/backup/stockflow_XXXXXXXX_XXXXXX.db','/app/storage/stockflow.db')"`
+3. Inicie novamente a API e confirme `GET /health` e `GET /api/v1/metrics`.
+4. Valide o banco restaurado: `python -c "import sqlite3; print(sqlite3.connect('/app/storage/stockflow.db').execute('PRAGMA integrity_check').fetchone())"`.
+
+**Permissões**
+O container roda com o usuário sem privilégios `app` (UID/GID `10001`). Ao
+montar volumes locais ou restaurar arquivos, garanta que `/app/storage` e o
+banco pertençam a `10001:10001` (e tenham escrita do dono), caso contrário a
+API não conseguirá persistir previsões nem registrar execuções.

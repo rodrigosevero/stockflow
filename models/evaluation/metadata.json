@@ -1,0 +1,26 @@
+{
+  "model_name": "ARIMA",
+  "model_version": "1.0.0-eval",
+  "ticker": "PETR4.SA",
+  "order": [
+    1,
+    1,
+    1
+  ],
+  "training_start": "2021-12-23",
+  "training_end": "2026-03-25",
+  "training_samples": 1061,
+  "last_close": 47.5,
+  "forecast_horizon": 1,
+  "trained_at": "2026-12-23T19:58:26Z",
+  "library_versions": {
+    "statsmodels": "0.15.0",
+    "pandas": "3.1.2",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1"
+  },
+  "git_commit": "b57c44f",
+  "dataset_sha256": "b94d65739014ec32e05d55c2a0d2ffc441960174f12f54784a5a465bdffb80d9",
+  "model_sha256": "26e81da8aea4226a1052c09bca8dd03300af21c445c07b659fd8e99e1fdba3df",
+  "mlflow_run_id": "a5c76bddccd64abf91e6a4508208d282"
+}

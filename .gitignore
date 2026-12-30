@@ -19,10 +19,21 @@ data/raw/*
 data/processed/*
 !data/processed/.gitkeep
 
-# Artefatos de modelos
+# Artefatos de modelos (somente artefatos explícitos são versionados)
 models/*
 !models/.gitkeep
+!models/production/
+!models/evaluation/
+models/production/*
+!models/production/model.joblib
+!models/production/metadata.json
+!models/production/training_dates.csv
+models/evaluation/*
+!models/evaluation/model.joblib
+!models/evaluation/metadata.json
 *.joblib
+!models/production/model.joblib
+!models/evaluation/model.joblib
 *.pkl
 *.model
 
@@ -31,10 +42,18 @@ models/*
 *.sqlite
 *.sqlite3
 
-# Relatórios gerados
+# Relatórios acadêmicos versionados (figuras e CSVs congelados)
 reports/figures/*.png
 !reports/figures/.gitkeep
+!reports/figures/*.png
 reports/*.csv
+!reports/validation_metrics.csv
+!reports/validation_predictions.csv
+!reports/test_metrics.csv
+!reports/test_predictions.csv
+
+# Backups do banco operacional
+backups/
 
 # MLflow
 mlruns/
@@ -47,3 +66,8 @@ mlflow.db
 # Outros locais
 .DS_Store
 *.log
+
+# Sidecars do SQLite
+*.db-wal
+*.db-shm
+*.db-journal

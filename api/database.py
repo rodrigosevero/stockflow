@@ -366,13 +366,9 @@ def combined_market_history(
     start: str | None = None, end: str | None = None
 ) -> list[dict]:
     """Série local: histórico de treinamento + fechamentos operacionais."""
-    import pandas as pd
+    from src.market_series import training_series
 
-    raw = pd.read_csv(config.RAW_CSV, parse_dates=["Date"])
-    series = {
-        d.strftime("%Y-%m-%d"): float(c)
-        for d, c in zip(raw["Date"], raw["Close"])
-    }
+    series = dict(training_series())
     for row in market_history_rows(config.TICKER):
         series.setdefault(row["date"], float(row["close"]))
 
