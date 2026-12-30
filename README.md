@@ -24,6 +24,28 @@ disponibilizar o modelo em produção utilizando práticas de MLOps.
 python -m src.train   # treina, avalia e gera relatórios/gráficos da F3A
 ```
 
+## F3B — avaliação final, MLflow e inferência
+
+Modelo congelado: ARIMA(1,1,1) (menor MAE na validação).
+
+- `python -m src.finalize` — reajusta o modelo com o histórico anterior ao
+  teste, avalia em `test.csv` (185 obs.), salva
+  `reports/test_metrics.csv`, `reports/test_predictions.csv`,
+  `reports/figures/test_predictions.png`, `reports/figures/test_errors.png`,
+  serializa `models/evaluation/` e `models/production/` (com `metadata.json`)
+  e registra 3 runs no experimento MLflow `stockflow-petr4`
+  (`validation_selection`, `final_test_evaluation`, `production_training`).
+- `python -m src.predict` — carrega o modelo de produção, valida o SHA256
+  e informa previsão de 1 passo, intervalo de 95%, fechamento de referência,
+  variação percentual, data da última observação e versão do modelo.
+
+Tracking MLflow local (SQLite `mlflow.db` + artefatos em `mlartifacts/`,
+ambos fora do Git):
+
+```bash
+mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
+```
+
 ## Dados e atributos (F2)
 
 - Features numéricas: `Close`, `Volume`, `lag_1`, `lag_2`, `lag_3`, `lag_5`,

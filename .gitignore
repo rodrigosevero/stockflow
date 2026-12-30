@@ -34,6 +34,7 @@ models/*
 # Relatórios gerados
 reports/figures/*.png
 !reports/figures/.gitkeep
+reports/*.csv
 
 # MLflow
 mlruns/
