@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query
 
 from api import database, schemas
-from api.services import PredictionService
+from api.services import PredictionService, StaleHistoryError
 
 DESCRIPTION = (
     "API de previsão do fechamento da PETR4 para o próximo pregão, "
@@ -83,15 +83,21 @@ def model_info() -> dict:
     "/api/v1/predict",
     response_model=schemas.PredictResponse,
     summary="Gerar previsão do próximo pregão",
+    responses={503: {"description": "Serviço ou histórico operacional indisponível"}},
 )
 def create_prediction(request: schemas.PredictRequest) -> dict:
     """Gera e persiste a previsão de 1 passo.
 
-    Requisições repetidas para a mesma referência do modelo retornam a
-    previsão já registrada, sem duplicar nem alterar dados.
+    Utiliza o estado ARIMA atualizado com os fechamentos operacionais.
+    Requisições repetidas para a mesma referência retornam a previsão já
+    registrada, sem duplicar nem alterar dados. Se o histórico estiver
+    desatualizado, a previsão operacional é bloqueada (503).
     """
     service = _service()
-    result = service.predict(request.ticker, request.horizon)
+    try:
+        result = service.predict(request.ticker, request.horizon)
+    except StaleHistoryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     record = {
         **result,
         "target_date": None,
@@ -129,7 +135,9 @@ def list_predictions(
     limit: int = Query(20, ge=1, le=100, description="Itens por página"),
     offset: int = Query(0, ge=0, description="Deslocamento da página"),
     status: str | None = Query(
-        None, pattern="^(pending|evaluated)$", description="Filtro por status"
+        None,
+        pattern="^(pending|evaluated|excluded)$",
+        description="Filtro por status",
     ),
 ) -> dict:
     """Lista as previsões registradas, da mais recente para a mais antiga."""
@@ -156,11 +164,15 @@ def latest_prediction() -> dict:
 @app.get(
     "/api/v1/metrics",
     response_model=schemas.MetricsResponse,
-    summary="Métricas operacionais",
+    summary="Métricas e monitoramento operacional",
 )
 def metrics() -> dict:
-    """Métricas calculadas exclusivamente sobre previsões operacionais.
+    """Métricas calculadas exclusivamente sobre previsões operacionais legítimas.
 
-    Enquanto não houver previsões avaliadas, as métricas retornam null.
+    Previsões pendentes, retroativas ou excluídas não entram no desempenho.
+    ``monitoring_status`` usa o MAE de teste acadêmico como referência e um
+    limiar heurístico inicial de 30% acima dele (não é prova estatística de
+    drift). Enquanto não houver avaliações suficientes, retorna
+    ``insufficient_data`` e métricas ``null``.
     """
     return database.operational_metrics()

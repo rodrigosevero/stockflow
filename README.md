@@ -92,9 +92,40 @@ curl -X POST http://127.0.0.1:8000/api/v1/predict \
 - A previsão usa o modelo congelado cuja última observação é `2026-12-22`;
   a `reference_date` é sempre exposta e o modelo não é apresentado como
   baseado no pregão corrente.
-- Ainda não há incorporação automática de novos fechamentos ao estado ARIMA
-  (previsto para a F5) nem conciliação de `actual_close`.
 - Sem autenticação, scheduler ou Docker (fora do escopo desta fase).
+
+## F5A — automação e monitoramento operacional
+
+Comando diário (adequado para cron/EasyPanel externo; não há scheduler interno):
+
+```bash
+python -m src.daily_update
+```
+
+Fluxo idempotente: atualiza `market_history` (yfinance incremental,
+`auto_adjust=False`, calendário B3 via `pandas_market_calendars`/BMF, ignora
+pregão em andamento e não preenche lacunas), concilia previsões pendentes,
+incorpora em memória os fechamentos operacionais ao estado ARIMA (sem reajustar
+parâmetros nem alterar o artefato) e gera previsão apenas para o próximo pregão
+válido. Se o histórico estiver desatualizado, a previsão operacional é bloqueada
+(503 na API) e o estado é sinalizado.
+
+- Tabelas adicionais: `market_history` (único por `ticker + date`) e
+  `update_runs` (última atualização bem-sucedida e falhas).
+- `predictions.status`: `pending`, `evaluated` ou `excluded`
+  (`exclusion_reason = retroactive` quando `created_at` não antecede o
+  fechamento do pregão alvo); excluídas não entram nas métricas.
+- `GET /api/v1/metrics` passa a incluir `excluded_predictions`, `baseline_mae`
+  (Naive = `reference_close`), `improvement_vs_naive_pct`, `rolling_mae_20`
+  (exige 20 avaliações), `interval_coverage_pct`, `latest_market_date`,
+  `last_successful_update`, `data_status` (`ok`/`stale`/`empty`) e
+  `monitoring_status`.
+- `monitoring_status`: `insufficient_data` (< 20 avaliações), `normal` ou
+  `attention` quando o MAE rolante de 20 excede em mais de 30% o MAE de
+  referência do teste (0.7634). É um limiar heurístico operacional inicial,
+  não prova estatística de drift. Não há retreinamento automático.
+- Variáveis opcionais: `STOCKFLOW_DB_PATH`, `STOCKFLOW_TEST_MAE_REFERENCE`,
+  `STOCKFLOW_MAE_DRIFT_THRESHOLD`, `STOCKFLOW_ROLLING_EVAL_WINDOW`.
 
 ## Dados e atributos (F2)
 

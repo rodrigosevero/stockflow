@@ -10,8 +10,6 @@ from pathlib import Path
 
 from src import config
 
-UNIQUE_KEY = ("ticker", "model_sha256", "reference_date", "horizon")
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS predictions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,10 +32,31 @@ CREATE TABLE IF NOT EXISTS predictions (
     status TEXT NOT NULL DEFAULT 'pending',
     created_at TEXT NOT NULL,
     evaluated_at TEXT,
+    exclusion_reason TEXT,
     UNIQUE (ticker, model_sha256, reference_date, horizon)
 );
 CREATE INDEX IF NOT EXISTS idx_predictions_created
     ON predictions (created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS market_history (
+    ticker TEXT NOT NULL,
+    date TEXT NOT NULL,
+    close REAL NOT NULL,
+    collected_at TEXT NOT NULL,
+    UNIQUE (ticker, date)
+);
+
+CREATE TABLE IF NOT EXISTS update_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    new_closes INTEGER NOT NULL DEFAULT 0,
+    reconciled INTEGER NOT NULL DEFAULT 0,
+    excluded INTEGER NOT NULL DEFAULT 0,
+    prediction_id INTEGER,
+    message TEXT
+);
 """
 
 
@@ -71,8 +90,15 @@ def connect(path: Path | None = None):
 
 
 def init_db(path: Path | None = None) -> None:
+    """Cria schema de forma idempotente e aplica migrações seguras."""
     with connect(path) as conn:
         conn.executescript(SCHEMA)
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(predictions)").fetchall()
+        }
+        if "exclusion_reason" not in columns:
+            conn.execute("ALTER TABLE predictions ADD COLUMN exclusion_reason TEXT")
 
 
 def check_db(path: Path | None = None) -> bool:
@@ -114,9 +140,7 @@ def insert_prediction(record: dict, path: Path | None = None) -> tuple[dict, boo
         "ON CONFLICT (ticker, model_sha256, reference_date, horizon) DO NOTHING"
     )
     with connect(path) as conn:
-        cursor = conn.execute(
-            sql, [record.get(col) for col in columns]
-        )
+        cursor = conn.execute(sql, [record.get(col) for col in columns])
         created = cursor.rowcount > 0
         row = conn.execute(
             "SELECT * FROM predictions WHERE ticker = ? AND model_sha256 = ? "
@@ -159,58 +183,268 @@ def latest_prediction(path: Path | None = None) -> dict | None:
     return _row_to_dict(row) if row else None
 
 
+def pending_predictions(path: Path | None = None) -> list[dict]:
+    with connect(path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM predictions WHERE status = 'pending' ORDER BY id"
+        ).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+def update_prediction_evaluation(
+    prediction_id: int,
+    *,
+    target_date: str | None,
+    actual_close: float | None,
+    absolute_error: float | None,
+    percentage_error: float | None,
+    status: str,
+    exclusion_reason: str | None = None,
+    evaluated_at: str | None = None,
+    path: Path | None = None,
+) -> None:
+    """Atualiza apenas campos de avaliação; nunca altera a previsão original."""
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE predictions SET target_date = ?, actual_close = ?, "
+            "absolute_error = ?, percentage_error = ?, status = ?, "
+            "exclusion_reason = ?, evaluated_at = ? WHERE id = ?",
+            (
+                target_date,
+                actual_close,
+                absolute_error,
+                percentage_error,
+                status,
+                exclusion_reason,
+                evaluated_at,
+                prediction_id,
+            ),
+        )
+
+
+# --------------------------------------------------------------------------
+# Histórico operacional de fechamentos
+# --------------------------------------------------------------------------
+
+def market_history_rows(
+    ticker: str | None = None,
+    after: str | None = None,
+    path: Path | None = None,
+) -> list[dict]:
+    clauses, params = [], []
+    if ticker:
+        clauses.append("ticker = ?")
+        params.append(ticker)
+    if after:
+        clauses.append("date > ?")
+        params.append(after)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    with connect(path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM market_history{where} ORDER BY date ASC", params
+        ).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+def last_market_date(ticker: str, path: Path | None = None) -> str | None:
+    with connect(path) as conn:
+        row = conn.execute(
+            "SELECT MAX(date) AS d FROM market_history WHERE ticker = ?",
+            (ticker,),
+        ).fetchone()
+    return row["d"] if row and row["d"] else None
+
+
+def upsert_market_closes(
+    ticker: str, rows: list[tuple[str, float]], path: Path | None = None
+) -> tuple[int, int, list[str]]:
+    """Insere fechamentos em ordem; não sobrescreve; detecta divergências."""
+    inserted = 0
+    identical = 0
+    conflicts: list[str] = []
+    collected_at = utc_now_iso()
+    with connect(path) as conn:
+        for day, close in sorted(rows):
+            existing = conn.execute(
+                "SELECT close FROM market_history WHERE ticker = ? AND date = ?",
+                (ticker, day),
+            ).fetchone()
+            if existing is None:
+                conn.execute(
+                    "INSERT INTO market_history (ticker, date, close, collected_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (ticker, day, float(close), collected_at),
+                )
+                inserted += 1
+            elif abs(float(existing["close"]) - float(close)) <= 1e-6:
+                identical += 1
+            else:
+                conflicts.append(
+                    f"{day}: registrado={existing['close']} novo={close}"
+                )
+    return inserted, identical, conflicts
+
+
+# --------------------------------------------------------------------------
+# Registro das execuções
+# --------------------------------------------------------------------------
+
+def start_update_run(path: Path | None = None) -> int:
+    with connect(path) as conn:
+        cursor = conn.execute(
+            "INSERT INTO update_runs (started_at, status) VALUES (?, 'running')",
+            (utc_now_iso(),),
+        )
+        return int(cursor.lastrowid)
+
+
+def finish_update_run(
+    run_id: int,
+    *,
+    status: str,
+    new_closes: int = 0,
+    reconciled: int = 0,
+    excluded: int = 0,
+    prediction_id: int | None = None,
+    message: str | None = None,
+    path: Path | None = None,
+) -> None:
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE update_runs SET finished_at = ?, status = ?, new_closes = ?, "
+            "reconciled = ?, excluded = ?, prediction_id = ?, message = ? "
+            "WHERE id = ?",
+            (
+                utc_now_iso(),
+                status,
+                new_closes,
+                reconciled,
+                excluded,
+                prediction_id,
+                (message or "")[:500] or None,
+                run_id,
+            ),
+        )
+
+
+def last_successful_update(path: Path | None = None) -> str | None:
+    with connect(path) as conn:
+        row = conn.execute(
+            "SELECT finished_at FROM update_runs WHERE status = 'success' "
+            "ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    return row["finished_at"] if row else None
+
+
+# --------------------------------------------------------------------------
+# Métricas operacionais
+# --------------------------------------------------------------------------
+
+def _data_status(latest_date: str | None) -> str:
+    if not latest_date:
+        return "empty"
+    from src import calendar_b3
+
+    expected = calendar_b3.last_completed_session()
+    return "ok" if latest_date >= expected.isoformat() else "stale"
+
+
 def operational_metrics(path: Path | None = None) -> dict:
-    """Métricas calculadas apenas sobre previsões operacionais persistidas."""
+    """Métricas calculadas apenas sobre previsões operacionais legítimas."""
     with connect(path) as conn:
         total = conn.execute("SELECT COUNT(*) AS n FROM predictions").fetchone()["n"]
-        rows = conn.execute(
-            "SELECT * FROM predictions WHERE status = 'evaluated' "
-            "AND actual_close IS NOT NULL"
-        ).fetchall()
+        excluded = conn.execute(
+            "SELECT COUNT(*) AS n FROM predictions WHERE status = 'excluded'"
+        ).fetchone()["n"]
+        rows = [
+            _row_to_dict(r)
+            for r in conn.execute(
+                "SELECT * FROM predictions WHERE status = 'evaluated' "
+                "AND actual_close IS NOT NULL ORDER BY target_date ASC, id ASC"
+            ).fetchall()
+        ]
 
-    pending = int(total) - len(rows)
+    pending = int(total) - int(excluded) - len(rows)
+    latest_date = last_market_date(config.TICKER, path)
+    last_update = last_successful_update(path)
+
+    metrics = {
+        "total_predictions": int(total),
+        "pending_predictions": int(pending),
+        "evaluated_predictions": len(rows),
+        "excluded_predictions": int(excluded),
+        "mae": None,
+        "rmse": None,
+        "mape": None,
+        "directional_accuracy": None,
+        "baseline_mae": None,
+        "improvement_vs_naive_pct": None,
+        "rolling_mae_20": None,
+        "interval_coverage_pct": None,
+        "latest_market_date": latest_date,
+        "last_successful_update": last_update,
+        "data_status": _data_status(latest_date),
+        "monitoring_status": "insufficient_data",
+    }
+
     if not rows:
-        return {
-            "total_predictions": int(total),
-            "pending_predictions": int(pending),
-            "evaluated_predictions": 0,
-            "mae": None,
-            "rmse": None,
-            "mape": None,
-            "directional_accuracy": None,
-        }
+        return metrics
 
-    errors = [
-        (float(r["predicted_close"]) - float(r["actual_close"])) for r in rows
-    ]
-    n = len(errors)
-    mae = sum(abs(e) for e in errors) / n
+    n = len(rows)
+    errors = [float(r["predicted_close"]) - float(r["actual_close"]) for r in rows]
+    abs_errors = [abs(e) for e in errors]
+    mae = sum(abs_errors) / n
     rmse = (sum(e**2 for e in errors) / n) ** 0.5
     mape = (
         sum(abs(e) / float(r["actual_close"]) for e, r in zip(errors, rows))
         / n
         * 100
     )
+    baseline_mae = (
+        sum(abs(float(r["reference_close"]) - float(r["actual_close"])) for r in rows)
+        / n
+    )
 
-    hits = 0
-    moves = 0
+    hits = moves = 0
     for r in rows:
         ref = float(r["reference_close"])
         real_move = float(r["actual_close"]) - ref
-        if real_move == 0:  # exclui apenas movimentos reais nulos
+        if real_move == 0:
             continue
         moves += 1
         pred_move = float(r["predicted_close"]) - ref
-        if (pred_move > 0) == (real_move > 0) and pred_move != 0:
+        if pred_move != 0 and (pred_move > 0) == (real_move > 0):
             hits += 1
     directional = (hits / moves * 100) if moves else None
 
-    return {
-        "total_predictions": int(total),
-        "pending_predictions": int(pending),
-        "evaluated_predictions": n,
-        "mae": mae,
-        "rmse": rmse,
-        "mape": mape,
-        "directional_accuracy": directional,
-    }
+    covered = sum(
+        1
+        for r in rows
+        if float(r["lower_bound"]) <= float(r["actual_close"]) <= float(r["upper_bound"])
+    )
+
+    window = config.ROLLING_EVAL_WINDOW
+    rolling_mae = sum(abs_errors[-window:]) / window if n >= window else None
+
+    metrics.update(
+        {
+            "mae": mae,
+            "rmse": rmse,
+            "mape": mape,
+            "directional_accuracy": directional,
+            "baseline_mae": baseline_mae,
+            "improvement_vs_naive_pct": (
+                100 * (baseline_mae - mae) / baseline_mae
+                if baseline_mae > 0
+                else None
+            ),
+            "rolling_mae_20": rolling_mae,
+            "interval_coverage_pct": covered / n * 100,
+        }
+    )
+
+    if rolling_mae is not None:
+        limit = config.TEST_MAE_REFERENCE * (1 + config.MAE_DRIFT_THRESHOLD)
+        metrics["monitoring_status"] = "normal" if rolling_mae <= limit else "attention"
+
+    return metrics

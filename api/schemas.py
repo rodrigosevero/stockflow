@@ -89,6 +89,7 @@ class PredictionRecord(BaseModel):
     status: str
     created_at: str
     evaluated_at: str | None
+    exclusion_reason: str | None = None
 
 
 class PredictionList(BaseModel):
@@ -102,7 +103,16 @@ class MetricsResponse(BaseModel):
     total_predictions: int
     pending_predictions: int
     evaluated_predictions: int
+    excluded_predictions: int = 0
     mae: float | None
     rmse: float | None
     mape: float | None
     directional_accuracy: float | None
+    baseline_mae: float | None = None
+    improvement_vs_naive_pct: float | None = None
+    rolling_mae_20: float | None = None
+    interval_coverage_pct: float | None = None
+    latest_market_date: str | None = None
+    last_successful_update: str | None = None
+    data_status: str | None = None
+    monitoring_status: str | None = None

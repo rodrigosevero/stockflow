@@ -42,3 +42,17 @@ REQUIRED_COLUMNS = [
     "Adj Close",
     "Volume",
 ]
+
+# Monitoramento operacional (F5A)
+# MAE de referência do teste acadêmico (ARIMA 1,1,1) e limiar heurístico inicial.
+TEST_MAE_REFERENCE = float(os.getenv("STOCKFLOW_TEST_MAE_REFERENCE", "0.7634"))
+MAE_DRIFT_THRESHOLD = float(os.getenv("STOCKFLOW_MAE_DRIFT_THRESHOLD", "0.30"))
+ROLLING_EVAL_WINDOW = int(os.getenv("STOCKFLOW_ROLLING_EVAL_WINDOW", "20"))
+
+# Horário de fechamento do pregão na B3 (America/Sao_Paulo)
+MARKET_CLOSE_HOUR = 18
+MARKET_CLOSE_MINUTE = 0
+
+# Coleta incremental de histórico operacional
+YAHOO_MAX_RETRIES = int(os.getenv("STOCKFLOW_YAHOO_MAX_RETRIES", "3"))
+YAHOO_RETRY_BASE_WAIT = float(os.getenv("STOCKFLOW_YAHOO_RETRY_BASE_WAIT", "5"))
