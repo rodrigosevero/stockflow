@@ -46,6 +46,56 @@ ambos fora do Git):
 mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
 ```
 
+## F4 — API REST e persistência operacional
+
+```bash
+python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+- Swagger em `/docs`, ReDoc em `/redoc`.
+- O modelo de produção e o banco são carregados no `lifespan` da aplicação;
+  o artefato tem integridade (SHA256) e compatibilidade validadas na subida.
+
+### Endpoints
+
+| Método | Rota | Descrição |
+| --- | --- | --- |
+| GET | `/` | Identificação, versão e links da documentação |
+| GET | `/health` | Disponibilidade do modelo e do banco (503 se indisponível) |
+| GET | `/api/v1/model` | Informações públicas do modelo em produção |
+| POST | `/api/v1/predict` | Gera e persiste a previsão do próximo pregão (idempotente) |
+| GET | `/api/v1/predictions` | Histórico em ordem decrescente (`limit` 1–100, `offset`, `status`) |
+| GET | `/api/v1/predictions/latest` | Última previsão registrada (404 se vazia) |
+| GET | `/api/v1/metrics` | Métricas apenas das previsões operacionais avaliadas |
+
+### Exemplo
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/predict \
+  -H "Content-Type: application/json" \
+  -d '{"ticker": "PETR4.SA", "horizon": 1}'
+```
+
+### Persistência
+
+- Banco operacional SQLite: `data/stockflow.db` (sobrescrevível por
+  `STOCKFLOW_DB_PATH`), independente do `mlflow.db`.
+- Tabela `predictions` criada de forma idempotente; unicidade por
+  `ticker + model_sha256 + reference_date + horizon`. Requisições repetidas
+  retornam o registro existente sem duplicar nem alterar dados.
+- `target_date` permanece `null` até existir calendário/observação real;
+  timestamps em UTC.
+
+### Limitações atuais
+
+- Apenas `PETR4.SA` e horizonte 1.
+- A previsão usa o modelo congelado cuja última observação é `2026-12-22`;
+  a `reference_date` é sempre exposta e o modelo não é apresentado como
+  baseado no pregão corrente.
+- Ainda não há incorporação automática de novos fechamentos ao estado ARIMA
+  (previsto para a F5) nem conciliação de `actual_close`.
+- Sem autenticação, scheduler ou Docker (fora do escopo desta fase).
+
 ## Dados e atributos (F2)
 
 - Features numéricas: `Close`, `Volume`, `lag_1`, `lag_2`, `lag_3`, `lag_5`,

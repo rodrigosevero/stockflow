@@ -1,0 +1,166 @@
+"""StockFlow API — inferência e histórico operacional de previsões."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Query
+
+from api import database, schemas
+from api.services import PredictionService
+
+DESCRIPTION = (
+    "API de previsão do fechamento da PETR4 para o próximo pregão, "
+    "com persistência operacional das previsões em SQLite."
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.service = None
+    app.state.startup_error = None
+    try:
+        database.init_db()
+        app.state.service = PredictionService()
+    except Exception as exc:  # noqa: BLE001
+        app.state.startup_error = str(exc)
+    yield
+
+
+app = FastAPI(
+    title="StockFlow API",
+    version="1.0.0",
+    description=DESCRIPTION,
+    lifespan=lifespan,
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
+
+
+def _service() -> PredictionService:
+    service = getattr(app.state, "service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="Serviço indisponível")
+    return service
+
+
+@app.get("/", summary="Identificação da API")
+def root() -> dict:
+    """Retorna identificação, versão e endereços da documentação."""
+    return {
+        "name": "StockFlow API",
+        "version": "1.0.0",
+        "docs": "/docs",
+        "redoc": "/redoc",
+    }
+
+
+@app.get(
+    "/health",
+    response_model=schemas.HealthResponse,
+    summary="Estado do serviço",
+)
+def health() -> dict:
+    """Verifica disponibilidade do modelo e do banco operacional."""
+    service = getattr(app.state, "service", None)
+    db_ok = database.check_db()
+    if service is None or not db_ok:
+        raise HTTPException(status_code=503, detail="Serviço indisponível")
+    return {"status": "ok", "model": "ok", "database": "ok"}
+
+
+@app.get(
+    "/api/v1/model",
+    response_model=schemas.ModelInfo,
+    summary="Informações públicas do modelo",
+)
+def model_info() -> dict:
+    """Informações públicas do modelo em produção (sem caminhos locais)."""
+    return _service().info()
+
+
+@app.post(
+    "/api/v1/predict",
+    response_model=schemas.PredictResponse,
+    summary="Gerar previsão do próximo pregão",
+)
+def create_prediction(request: schemas.PredictRequest) -> dict:
+    """Gera e persiste a previsão de 1 passo.
+
+    Requisições repetidas para a mesma referência do modelo retornam a
+    previsão já registrada, sem duplicar nem alterar dados.
+    """
+    service = _service()
+    result = service.predict(request.ticker, request.horizon)
+    record = {
+        **result,
+        "target_date": None,
+        "status": "pending",
+        "created_at": database.utc_now_iso(),
+    }
+    row, _ = database.insert_prediction(record)
+    return {
+        "id": row["id"],
+        "ticker": row["ticker"],
+        "model": row["model_name"],
+        "version": row["model_version"],
+        "reference_date": row["reference_date"],
+        "reference_close": row["reference_close"],
+        "predicted_close": row["predicted_close"],
+        "predicted_change_pct": row["predicted_change_pct"],
+        "prediction_interval": {
+            "level": row["confidence_level"],
+            "lower": row["lower_bound"],
+            "upper": row["upper_bound"],
+        },
+        "horizon": row["horizon"],
+        "currency": "BRL",
+        "status": row["status"],
+        "created_at": row["created_at"],
+    }
+
+
+@app.get(
+    "/api/v1/predictions",
+    response_model=schemas.PredictionList,
+    summary="Histórico de previsões",
+)
+def list_predictions(
+    limit: int = Query(20, ge=1, le=100, description="Itens por página"),
+    offset: int = Query(0, ge=0, description="Deslocamento da página"),
+    status: str | None = Query(
+        None, pattern="^(pending|evaluated)$", description="Filtro por status"
+    ),
+) -> dict:
+    """Lista as previsões registradas, da mais recente para a mais antiga."""
+    items, total = database.list_predictions(
+        limit=limit, offset=offset, status=status
+    )
+    return {"total": total, "limit": limit, "offset": offset, "items": items}
+
+
+@app.get(
+    "/api/v1/predictions/latest",
+    response_model=schemas.PredictionRecord,
+    summary="Última previsão registrada",
+    responses={404: {"description": "Nenhuma previsão registrada"}},
+)
+def latest_prediction() -> dict:
+    """Retorna a previsão mais recente ou 404 se não houver registros."""
+    row = database.latest_prediction()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Nenhuma previsão registrada")
+    return row
+
+
+@app.get(
+    "/api/v1/metrics",
+    response_model=schemas.MetricsResponse,
+    summary="Métricas operacionais",
+)
+def metrics() -> dict:
+    """Métricas calculadas exclusivamente sobre previsões operacionais.
+
+    Enquanto não houver previsões avaliadas, as métricas retornam null.
+    """
+    return database.operational_metrics()
