@@ -99,6 +99,35 @@ class PredictionList(BaseModel):
     items: list[PredictionRecord]
 
 
+class MarketPoint(BaseModel):
+    date: str = Field(..., description="Data do pregão (AAAA-MM-DD)")
+    close: float = Field(..., description="Fechamento observado (R$)")
+
+
+class MarketHistoryResponse(BaseModel):
+    ticker: str
+    count: int
+    items: list[MarketPoint]
+
+
+class UpdateRun(BaseModel):
+    id: int
+    started_at: str
+    finished_at: str | None
+    duration_seconds: float | None
+    status: str
+    new_closes: int
+    reconciled: int
+    excluded: int
+    prediction_id: int | None
+    message: str | None
+
+
+class UpdateList(BaseModel):
+    count: int
+    items: list[UpdateRun]
+
+
 class MetricsResponse(BaseModel):
     total_predictions: int
     pending_predictions: int

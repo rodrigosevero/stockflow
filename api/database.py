@@ -336,6 +336,54 @@ def last_successful_update(path: Path | None = None) -> str | None:
     return row["finished_at"] if row else None
 
 
+def list_update_runs(limit: int = 10) -> list[dict]:
+    """Últimas execuções do daily_update (sem dados sensíveis)."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, started_at, finished_at, status, new_closes, reconciled, "
+            "excluded, prediction_id, message FROM update_runs "
+            "ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    items = []
+    for row in rows:
+        item = _row_to_dict(row)
+        duration = None
+        if item["finished_at"]:
+            start = datetime.strptime(
+                item["started_at"], "%Y-%m-%dT%H:%M:%SZ"
+            ).replace(tzinfo=timezone.utc)
+            end = datetime.strptime(
+                item["finished_at"], "%Y-%m-%dT%H:%M:%SZ"
+            ).replace(tzinfo=timezone.utc)
+            duration = (end - start).total_seconds()
+        item["duration_seconds"] = duration
+        items.append(item)
+    return items
+
+
+def combined_market_history(
+    start: str | None = None, end: str | None = None
+) -> list[dict]:
+    """Série local: histórico de treinamento + fechamentos operacionais."""
+    import pandas as pd
+
+    raw = pd.read_csv(config.RAW_CSV, parse_dates=["Date"])
+    series = {
+        d.strftime("%Y-%m-%d"): float(c)
+        for d, c in zip(raw["Date"], raw["Close"])
+    }
+    for row in market_history_rows(config.TICKER):
+        series.setdefault(row["date"], float(row["close"]))
+
+    items = sorted(series.items())
+    if start:
+        items = [(d, c) for d, c in items if d >= start]
+    if end:
+        items = [(d, c) for d, c in items if d <= end]
+    return [{"date": d, "close": c} for d, c in items]
+
+
 # --------------------------------------------------------------------------
 # Métricas operacionais
 # --------------------------------------------------------------------------

@@ -66,3 +66,11 @@ def last_completed_session(now: datetime | None = None) -> date:
         if local.time() >= MARKET_CLOSE:
             return day
     raise ValueError("Não foi possível determinar o último pregão encerrado")
+
+
+def session_open_utc(day: date) -> datetime:
+    """Horário de abertura do pregão em UTC."""
+    sched = _schedule(day, day)
+    if sched.empty:
+        raise ValueError(f"{day} não é pregão da B3")
+    return sched.iloc[0]["market_open"].tz_convert("UTC").to_pydatetime()

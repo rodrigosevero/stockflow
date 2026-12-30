@@ -8,11 +8,32 @@ from fastapi import FastAPI, HTTPException, Query
 
 from api import database, schemas
 from api.services import PredictionService, StaleHistoryError
+from src import config
 
 DESCRIPTION = (
     "API de previsão do fechamento da PETR4 para o próximo pregão, "
     "com persistência operacional das previsões em SQLite."
 )
+
+OPENAPI_TAGS = [
+    {"name": "Sistema", "description": "Identificação e estado do serviço."},
+    {
+        "name": "Modelo",
+        "description": "Informações públicas do modelo em produção.",
+    },
+    {
+        "name": "Predições",
+        "description": "Geração e consulta de previsões operacionais.",
+    },
+    {
+        "name": "Mercado",
+        "description": "Série histórica local de fechamentos consolidados.",
+    },
+    {
+        "name": "Monitoramento",
+        "description": "Métricas operacionais e execuções de atualização.",
+    },
+]
 
 
 @asynccontextmanager
@@ -34,6 +55,7 @@ app = FastAPI(
     lifespan=lifespan,
     docs_url="/docs",
     redoc_url="/redoc",
+    openapi_tags=OPENAPI_TAGS,
 )
 
 
@@ -44,7 +66,7 @@ def _service() -> PredictionService:
     return service
 
 
-@app.get("/", summary="Identificação da API")
+@app.get("/", summary="Identificação da API", tags=["Sistema"])
 def root() -> dict:
     """Retorna identificação, versão e endereços da documentação."""
     return {
@@ -59,6 +81,7 @@ def root() -> dict:
     "/health",
     response_model=schemas.HealthResponse,
     summary="Estado do serviço",
+    tags=["Sistema"],
 )
 def health() -> dict:
     """Verifica disponibilidade do modelo e do banco operacional."""
@@ -73,6 +96,7 @@ def health() -> dict:
     "/api/v1/model",
     response_model=schemas.ModelInfo,
     summary="Informações públicas do modelo",
+    tags=["Modelo"],
 )
 def model_info() -> dict:
     """Informações públicas do modelo em produção (sem caminhos locais)."""
@@ -83,6 +107,7 @@ def model_info() -> dict:
     "/api/v1/predict",
     response_model=schemas.PredictResponse,
     summary="Gerar previsão do próximo pregão",
+    tags=["Predições"],
     responses={503: {"description": "Serviço ou histórico operacional indisponível"}},
 )
 def create_prediction(request: schemas.PredictRequest) -> dict:
@@ -130,6 +155,7 @@ def create_prediction(request: schemas.PredictRequest) -> dict:
     "/api/v1/predictions",
     response_model=schemas.PredictionList,
     summary="Histórico de previsões",
+    tags=["Predições"],
 )
 def list_predictions(
     limit: int = Query(20, ge=1, le=100, description="Itens por página"),
@@ -151,6 +177,7 @@ def list_predictions(
     "/api/v1/predictions/latest",
     response_model=schemas.PredictionRecord,
     summary="Última previsão registrada",
+    tags=["Predições"],
     responses={404: {"description": "Nenhuma previsão registrada"}},
 )
 def latest_prediction() -> dict:
@@ -162,9 +189,44 @@ def latest_prediction() -> dict:
 
 
 @app.get(
+    "/api/v1/market/history",
+    response_model=schemas.MarketHistoryResponse,
+    summary="Série histórica de fechamentos",
+    tags=["Mercado"],
+)
+def market_history(
+    start: str | None = Query(
+        None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="Data inicial (AAAA-MM-DD)"
+    ),
+    end: str | None = Query(
+        None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="Data final (AAAA-MM-DD)"
+    ),
+) -> dict:
+    """Combina o histórico de treinamento local com os fechamentos operacionais.
+
+    Sem duplicar datas e sem consulta externa durante a requisição.
+    """
+    items = database.combined_market_history(start=start, end=end)
+    return {"ticker": config.TICKER, "count": len(items), "items": items}
+
+
+@app.get(
+    "/api/v1/updates",
+    response_model=schemas.UpdateList,
+    summary="Execuções da atualização diária",
+    tags=["Monitoramento"],
+)
+def updates(limit: int = Query(10, ge=1, le=50, description="Execuções retornadas")) -> dict:
+    """Últimas execuções do daily_update com duração e resumo."""
+    runs = database.list_update_runs(limit=limit)
+    return {"count": len(runs), "items": runs}
+
+
+@app.get(
     "/api/v1/metrics",
     response_model=schemas.MetricsResponse,
     summary="Métricas e monitoramento operacional",
+    tags=["Monitoramento"],
 )
 def metrics() -> dict:
     """Métricas calculadas exclusivamente sobre previsões operacionais legítimas.

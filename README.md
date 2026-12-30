@@ -127,6 +127,32 @@ válido. Se o histórico estiver desatualizado, a previsão operacional é bloqu
 - Variáveis opcionais: `STOCKFLOW_DB_PATH`, `STOCKFLOW_TEST_MAE_REFERENCE`,
   `STOCKFLOW_MAE_DRIFT_THRESHOLD`, `STOCKFLOW_ROLLING_EVAL_WINDOW`.
 
+## F5B — Dashboard (Streamlit + Plotly)
+
+```bash
+python -m uvicorn api.main:app --host 127.0.0.1 --port 8000   # API
+python -m streamlit run dashboard/app.py                      # Dashboard (8501)
+```
+
+- URLs locais: API `http://127.0.0.1:8000` (Swagger em `/docs`),
+  dashboard `http://127.0.0.1:8501`.
+- Dados operacionais vêm exclusivamente da API (o dashboard não acessa o
+  SQLite). Configuração: `STOCKFLOW_API_URL` (URL interna) e
+  `STOCKFLOW_API_DOCS_URL` (URL pública da documentação, para uso futuro em
+  Docker). Cache curto de 30 s e botão **Atualizar dados** na sidebar.
+- O dashboard nunca chama `POST /api/v1/predict` automaticamente.
+- Quatro páginas: **Visão geral** (último fechamento observado, previsão,
+  variação, intervalo 95%, série histórica com períodos 30D/90D/6M/1A/5A e
+  previsão destacada), **Monitoramento** (MAE, RMSE, MAPE, acurácia
+  direcional, baseline, ganho vs Naive, MAE móvel 20, cobertura do IC, status
+  e histórico de previsões com filtros), **Experimentos** (relatórios
+  acadêmicos de `reports/`, separados dos resultados operacionais) e
+  **MLOps** (saúde da API/banco, estado do modelo, histórico de execuções,
+  link do Swagger e referência ao experimento MLflow `stockflow-petr4`).
+- Endpoints complementares: `GET /api/v1/market/history` (série local de
+  fechamentos, filtros `start`/`end`) e `GET /api/v1/updates` (últimas
+  execuções do `daily_update`).
+
 ## Dados e atributos (F2)
 
 - Features numéricas: `Close`, `Volume`, `lag_1`, `lag_2`, `lag_3`, `lag_5`,
