@@ -191,6 +191,14 @@ def pending_predictions(path: Path | None = None) -> list[dict]:
     return [_row_to_dict(r) for r in rows]
 
 
+def count_pending(path: Path | None = None) -> int:
+    with connect(path) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM predictions WHERE status = 'pending'"
+        ).fetchone()
+    return int(row["n"])
+
+
 def update_prediction_evaluation(
     prediction_id: int,
     *,

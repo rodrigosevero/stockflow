@@ -56,10 +56,14 @@ def run(now: datetime | None = None, path=None) -> dict:
                 or "histórico operacional desatualizado; previsão não gerada"
             )
 
+        pending_after = database.count_pending(path)
+
         status = "success" if history_error is None else "failed"
         message = stale_message or (
             f"novos={update['inserted']} avaliadas={rec['evaluated']} "
-            f"excluidas={rec['excluded']} pendentes={rec['pending']}"
+            f"excluidas={rec['excluded']} "
+            f"pendencias_anteriores={rec['pending']} "
+            f"pendentes_total={pending_after}"
         )
         database.finish_update_run(
             run_id,
@@ -81,6 +85,7 @@ def run(now: datetime | None = None, path=None) -> dict:
             "data_status": data_status,
             "prediction": prediction_row,
             "prediction_created": prediction_created,
+            "pending_after": pending_after,
             "message": message,
         }
     except Exception as exc:  # noqa: BLE001
@@ -104,7 +109,8 @@ def main() -> None:
 
     print(
         f"[conciliação] avaliadas={rec['evaluated']} "
-        f"excluídas={rec['excluded']} pendentes={rec['pending']}"
+        f"excluídas={rec['excluded']} "
+        f"pendências anteriores={rec['pending']}"
     )
     for detail in rec["details"]:
         print(f"  - {detail}")
@@ -125,6 +131,7 @@ def main() -> None:
 
     print(
         f"[estado] última observação={summary['last_observation']} "
+        f"pendentes totais={summary['pending_after']} "
         f"data_status={summary['data_status']} run={summary['status']}"
     )
 
